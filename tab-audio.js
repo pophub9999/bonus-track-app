@@ -13,10 +13,30 @@ export function noteMidi(note) {
   return midi >= 0 && midi <= 127 ? midi : null;
 }
 
+export function midiNoteName(midi) {
+  const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  return names[midi % 12] + (Math.floor(midi / 12) - 1);
+}
+
+export function parseTuning(label, count) {
+  const notes = label?.trim().split(/[\s·,]+/).map(noteMidi);
+  return notes?.length === count && notes.every((note) => note !== null) ? notes : null;
+}
+
 export function stringTuning(instrument, count, label) {
-  const annotated = label?.split('·').map(noteMidi).reverse();
-  if (annotated?.length === count && annotated.every((note) => note !== null)) return annotated;
-  return TUNINGS[instrument]?.[count] ?? [];
+  const notes = parseTuning(label, count);
+  return notes ? notes.reverse() : TUNINGS[instrument]?.[count] ?? [];
+}
+
+export function tuningText(highToLow) {
+  return [...highToLow].reverse().map(midiNoteName).join(' ');
+}
+
+export function sourceTuningText(label, count) {
+  const notes = parseTuning(label, count);
+  if (!notes) return '';
+  if (notes[0] > notes.at(-1)) notes.reverse();
+  return notes.map(midiNoteName).join(' ');
 }
 
 export function fretMidi(value, openString) {
@@ -29,6 +49,12 @@ const SAMPLES = {
   bass: [25, 28, 31, 34, 40, 46, 52, 58, 64, 67],
   guitar: [37, 40, 45, 51, 57, 63, 69, 75, 81, 84],
   keys: [36, 48, 60, 72, 84],
+};
+// Pitch offsets measured on the sustained part of the recordings.
+const SAMPLE_CENTS = {
+  bass: { 25: 9, 28: 7, 31: -3 },
+  guitar: { 57: -3, 75: -3 },
+  keys: { 60: 5, 72: 4, 84: 7 },
 };
 const DRUM_SAMPLES = {
   Kick: 'kick', Snare: 'snare', HH: 'hat', Crash: 'crash', Ride: 'ride',
@@ -67,10 +93,11 @@ async function loadSample(context, name) {
 function pitchedSample(instrument, midi, endMidi = null) {
   const root = SAMPLES[instrument].reduce((closest, candidate) =>
     Math.abs(candidate - midi) < Math.abs(closest - midi) ? candidate : closest);
+  const recordedPitch = root + (SAMPLE_CENTS[instrument][root] ?? 0) / 100;
   return {
     name: `${instrument}-${root}`,
-    rate: 2 ** ((midi - root) / 12),
-    endRate: endMidi == null ? null : 2 ** ((endMidi - root) / 12),
+    rate: 2 ** ((midi - recordedPitch) / 12),
+    endRate: endMidi == null ? null : 2 ** ((endMidi - recordedPitch) / 12),
     volume: 0.65,
     pitched: true,
   };

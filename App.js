@@ -22,7 +22,8 @@ import {
 import { WebView } from 'react-native-webview';
 
 import {
-  fretMidi, noteMidi, playDrum, playNote, startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan,
+  fretMidi, midiNoteName, noteMidi, parseTuning, playDrum, playNote, sourceTuningText,
+  startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan, tuningText,
 } from './tab-audio';
 
 const COLORS = {
@@ -551,7 +552,7 @@ function TabSoundCell({ style, midi, instrument, label, value, children }) {
   if (Platform.OS !== 'web' || midi == null) return <View style={style}>{children}</View>;
   return (
     <TouchableOpacity style={style} accessibilityRole="button"
-      accessibilityLabel={`Ouvir ${label ? label + ', ' : ''}${value}`}
+      accessibilityLabel={`Ouvir ${midiNoteName(midi)}${label ? `, corda ${label}` : ''}, ${value}`}
       onPress={() => playNote(midi, instrument)}>
       {children}
     </TouchableOpacity>
@@ -592,6 +593,7 @@ function InstrumentTabPanel({ song, instrument }) {
   const isPublic = true;
   const [blocks, setBlocks] = useState([]);
   const [customTab, setCustomTab] = useState('');
+  const [tabTuning, setTabTuning] = useState('');
   const [drumMark, setDrumMark] = useState('hit');
 
   function emptyRows(count) {
@@ -608,15 +610,17 @@ function InstrumentTabPanel({ song, instrument }) {
     };
   }
 
+  function ownTuning(tab, count) {
+    const saved = Array.isArray(tab?.sections)
+      ? tab.sections.find((section) => section?.type === 'string-tuning')?.notes
+      : '';
+    if (typeof saved === 'string' && parseTuning(saved, count)) return saved;
+    return sourceTuningText(tab?.tuning_label, count) || tuningText(stringTuning(instrument, count));
+  }
+
   function rowLabels(count, tuningLabel) {
-    if ((instrument === 'bass' || instrument === 'guitar') && tuningLabel) {
-      const parsed = tuningLabel
-        .split('·')
-        .map((item) => item.trim().replace(/[0-9]/g, ''))
-        .filter(Boolean);
-      if (parsed.length === count) return parsed.reverse();
-    }
-    return config.defaultLabels[count] || Array.from({ length: count }, (_, index) => String(index + 1));
+    if (config.cellMode === 'number') return stringTuning(instrument, count, tuningLabel).map(midiNoteName);
+    return config.defaultLabels[count];
   }
 
   function normalizeBlocks(tab, count) {
@@ -651,6 +655,7 @@ function InstrumentTabPanel({ song, instrument }) {
     const safeCount = allowed.includes(stored) ? stored : config.defaultRows;
     setTabTitle(tab?.title || ((song.title || 'Tab') + ' - ' + config.label));
     setRowCount(safeCount);
+    if (config.cellMode === 'number') setTabTuning(ownTuning(tab, safeCount));
     setEditorMode(tab?.editor_mode === 'text' ? 'text' : 'visual');
     setBlocks(normalizeBlocks(tab, safeCount));
     setCustomTab(tab?.custom_tab || '');
@@ -738,6 +743,9 @@ function InstrumentTabPanel({ song, instrument }) {
 
   function resizeRows(nextCount) {
     setRowCount(nextCount);
+    if (config.cellMode === 'number' && nextCount !== rowCount) {
+      setTabTuning(tuningText(stringTuning(instrument, nextCount)));
+    }
     setBlocks((prev) => prev.map((block) => {
       if (block.repeatOf) return block;
       const nextCells = Array.from({ length: nextCount }, (_, rowIndex) => {
@@ -832,6 +840,10 @@ function InstrumentTabPanel({ song, instrument }) {
 
   async function saveOwnTab() {
     if (!activeTab) return;
+    if (config.cellMode === 'number' && !parseTuning(tabTuning, rowCount)) {
+      setError(`Indica ${rowCount} notas com oitava, da corda mais grave à mais aguda.`);
+      return;
+    }
     setSavingContent(true);
     setError('');
     setSavedMessage('');
@@ -842,7 +854,9 @@ function InstrumentTabPanel({ song, instrument }) {
         stringCount: rowCount,
         isPublic,
         editorMode,
-        sections: blocks,
+        sections: config.cellMode === 'number'
+          ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }, ...blocks]
+          : blocks,
         customTab,
       });
       setActiveTab(data.tab);
@@ -860,7 +874,7 @@ function InstrumentTabPanel({ song, instrument }) {
   }
 
   function renderGrid(block, blockIndex) {
-    const tuningLabel = principalTab?.tuning_label || activeTab?.tuning_label;
+    const tuningLabel = tabTuning;
     const labels = rowLabels(rowCount, tuningLabel);
     const tuning = stringTuning(instrument, rowCount, tuningLabel);
 
@@ -919,7 +933,7 @@ function InstrumentTabPanel({ song, instrument }) {
     }
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count) : config.defaultRows;
-    const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+    const tuningLabel = ownTuning(myTab, count);
     const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
       .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
     const plan = tabPlaybackPlan({
@@ -978,7 +992,7 @@ function InstrumentTabPanel({ song, instrument }) {
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count)
       : config.defaultRows;
-    const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+    const tuningLabel = ownTuning(myTab, count);
     const labels = rowLabels(count, tuningLabel);
     const tuning = stringTuning(instrument, count, tuningLabel);
     const stageContentWidth = Math.max(240, Math.min(width, 1400) - 24);
@@ -1184,6 +1198,28 @@ function InstrumentTabPanel({ song, instrument }) {
                 ))}
               </View>
 
+              {config.cellMode === 'number' && (
+                <View>
+                  <Text style={styles.formLabel}>Afinação · da corda grave à aguda</Text>
+                  <TextInput value={tabTuning} accessibilityLabel="Afinação da tab"
+                    onChangeText={setTabTuning} autoCapitalize="characters" autoCorrect={false}
+                    style={styles.formInput} placeholder={tuningText(stringTuning(instrument, rowCount))}
+                    placeholderTextColor={COLORS.muted} />
+                  <View style={styles.drumControls}>
+                    <TouchableOpacity style={styles.secondaryButton}
+                      onPress={() => setTabTuning(tuningText(stringTuning(instrument, rowCount)))}>
+                      <Text style={styles.secondaryButtonText}>Afinação padrão</Text>
+                    </TouchableOpacity>
+                    {sourceTuningText(principalTab?.tuning_label, rowCount) ? (
+                      <TouchableOpacity style={styles.secondaryButton}
+                        onPress={() => setTabTuning(sourceTuningText(principalTab.tuning_label, rowCount))}>
+                        <Text style={styles.secondaryButtonText}>Usar afinação Songsterr</Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                </View>
+              )}
+
               {config.cellMode === 'drum' ? (
                 <View style={styles.drumLegend}>
                   <Text style={styles.drumLegendText}>● Toque · o Prato aberto · g Toque suave · f Flam</Text>
@@ -1354,7 +1390,9 @@ function InstrumentTabPanel({ song, instrument }) {
             <View style={tablet ? { flex: 1 } : styles.bassToolbarTitleMobile}>
               <Text style={styles.contentTitle}>{myTab?.title || ('Minha tab · ' + config.label)}</Text>
               <Text style={styles.contentSub}>
-                {config.rowCountLabel + ': ' + (myTab?.string_count || config.defaultRows)}
+                {config.cellMode === 'number'
+                  ? ownTuning(myTab, Number(myTab?.string_count) || config.defaultRows)
+                  : config.rowCountLabel + ': ' + (myTab?.string_count || config.defaultRows)}
               </Text>
             </View>
             <View style={[styles.tabActionRow, !tablet && styles.tabActionRowMobile]}>
@@ -1445,7 +1483,7 @@ function InstrumentTabPanel({ song, instrument }) {
                             return Array.from({ length: GRID_COLUMNS }, (_, colIndex) => String(existing[colIndex] ?? ''));
                           }),
                         };
-                        const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+                        const tuningLabel = ownTuning(myTab, count);
                         const labels = rowLabels(count, tuningLabel);
                         const tuning = stringTuning(instrument, count, tuningLabel);
                         return (
