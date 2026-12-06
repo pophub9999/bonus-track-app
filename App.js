@@ -463,7 +463,6 @@ const INSTRUMENT_TAB_CONFIG = {
       8: ['HH', 'Crash', 'Ride', 'T1', 'T2', 'FT', 'Snare', 'Kick'],
       10: ['HH', 'Crash', 'Ride', 'China', 'T1', 'T2', 'T3', 'FT', 'Snare', 'Kick'],
     },
-    drumValues: ['', 'x', 'o', 'g', 'f'],
   },
   keys: {
     key: 'keys',
@@ -479,6 +478,70 @@ const INSTRUMENT_TAB_CONFIG = {
     },
   },
 };
+
+const DRUM_LABELS = {
+  HH: 'Chimbal', Crash: 'Crash', Ride: 'Ride', China: 'China',
+  T1: 'Tom 1', T2: 'Tom 2', T3: 'Tom 3', FT: 'Surdo',
+  Snare: 'Caixa', Kick: 'Bombo', Tom: 'Tom',
+};
+const DRUM_CYMBALS = ['HH', 'Crash', 'Ride', 'China'];
+const DRUM_MARKS = [
+  { id: 'hit', label: 'Toque' },
+  { id: 'open', label: 'Aberto' },
+  { id: 'g', label: 'Suave' },
+  { id: 'f', label: 'Flam' },
+];
+
+function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
+  const size = [8, 16].includes(block.drumSteps) ? block.drumSteps : 32;
+  const subdivisions = size === 8 ? ['+'] : ['e', '+', 'a'];
+  function stepLabel(step) {
+    if (size === 32) return String(step + 1);
+    const division = size / 4;
+    return step % division === 0 ? String(step / division + 1) : subdivisions[step % division - 1];
+  }
+
+  return (
+    <View style={styles.drumGrid}>
+      {Array.from({ length: size / 8 }, (_, group) => (
+        <ScrollView key={group} horizontal showsHorizontalScrollIndicator>
+          <View>
+            <View style={styles.drumGridRow}>
+              <Text style={styles.drumGridLabel}>{size === 32 ? 'Passo' : 'Tempo'}</Text>
+              {Array.from({ length: 8 }, (_, column) => (
+                <Text key={column} style={styles.drumStepLabel}>{stepLabel(group * 8 + column)}</Text>
+              ))}
+            </View>
+            {labels.map((label, row) => (
+              <View key={label} style={styles.drumGridRow}>
+                <Text style={styles.drumGridLabel}>{DRUM_LABELS[label] || label}</Text>
+                {Array.from({ length: 8 }, (_, column) => {
+                  const step = group * 8 + column;
+                  const value = block.cells?.[row]?.[step] || '';
+                  const marker = value === 'x' || (value === 'o' && !DRUM_CYMBALS.includes(label)) ? '●' : value;
+                  const cellStyle = [
+                    styles.drumPad,
+                    column < 4 && styles.drumPadAccent,
+                    value && styles.drumPadActive,
+                  ];
+                  const content = <Text style={[styles.drumPadText, { fontSize }]}>{marker}</Text>;
+                  return onHit ? (
+                    <TouchableOpacity key={column} style={cellStyle} accessibilityRole="button"
+                      accessibilityLabel={`${DRUM_LABELS[label] || label}, passo ${step + 1}`}
+                      accessibilityState={{ selected: Boolean(value) }}
+                      onPress={() => onHit(row, step, label, value)}>
+                      {content}
+                    </TouchableOpacity>
+                  ) : <View key={column} style={cellStyle}>{content}</View>;
+                })}
+              </View>
+            ))}
+          </View>
+        </ScrollView>
+      ))}
+    </View>
+  );
+}
 
 function InstrumentTabPanel({ song, instrument }) {
   const GRID_COLUMNS = 32;
@@ -510,6 +573,7 @@ function InstrumentTabPanel({ song, instrument }) {
   const isPublic = true;
   const [blocks, setBlocks] = useState([]);
   const [customTab, setCustomTab] = useState('');
+  const [drumMark, setDrumMark] = useState('hit');
 
   function emptyRows(count) {
     return Array.from({ length: count }, () => Array.from({ length: GRID_COLUMNS }, () => ''));
@@ -520,6 +584,7 @@ function InstrumentTabPanel({ song, instrument }) {
       id: String(Date.now()) + '-' + String(Math.floor(Math.random() * 100000)),
       name: name || 'Bloco',
       type: 'visual-block',
+      ...(instrument === 'drums' ? { drumSteps: 8, repetitions: 1 } : {}),
       cells: emptyRows(count),
     };
   }
@@ -539,7 +604,7 @@ function InstrumentTabPanel({ song, instrument }) {
     const incoming = Array.isArray(tab?.sections) ? tab.sections : [];
     const visual = incoming.filter((section) => section?.type === 'visual-block' || Array.isArray(section?.cells));
 
-    if (!visual.length) return [newBlock('Bloco 1', count)];
+    if (!visual.length) return [newBlock(instrument === 'drums' ? 'Ritmo principal' : 'Bloco 1', count)];
 
     return visual.map((block, index) => {
       const rows = Array.from({ length: count }, (_, rowIndex) => {
@@ -551,7 +616,12 @@ function InstrumentTabPanel({ song, instrument }) {
         id: block.id || ('block-' + index),
         name: block.name || ('Bloco ' + (index + 1)),
         type: 'visual-block',
-        cells: rows,
+        cells: instrument === 'drums' && block.repeatOf ? [] : rows,
+        ...(instrument === 'drums' ? {
+          drumSteps: [8, 16].includes(block.drumSteps) ? block.drumSteps : 32,
+          repetitions: Number.isInteger(block.repetitions) && block.repetitions > 0 ? block.repetitions : 1,
+          ...(typeof block.repeatOf === 'string' ? { repeatOf: block.repeatOf } : {}),
+        } : {}),
       };
     });
   }
@@ -650,6 +720,7 @@ function InstrumentTabPanel({ song, instrument }) {
   function resizeRows(nextCount) {
     setRowCount(nextCount);
     setBlocks((prev) => prev.map((block) => {
+      if (block.repeatOf) return block;
       const nextCells = Array.from({ length: nextCount }, (_, rowIndex) => {
         const existing = Array.isArray(block.cells?.[rowIndex]) ? block.cells[rowIndex] : [];
         return Array.from({ length: GRID_COLUMNS }, (_, colIndex) => String(existing[colIndex] ?? ''));
@@ -683,20 +754,23 @@ function InstrumentTabPanel({ song, instrument }) {
     }));
   }
 
-  function cycleDrumCell(blockIndex, rowIndex, colIndex) {
-    const values = config.drumValues || ['', 'x', 'o'];
-    setBlocks((prev) => prev.map((block, index) => {
-      if (index !== blockIndex) return block;
-      const cells = block.cells.map((row, r) => {
-        if (r !== rowIndex) return row;
-        return row.map((cell, col) => {
-          if (col !== colIndex) return cell;
-          const current = values.indexOf(String(cell || ''));
-          return values[(current + 1) % values.length];
-        });
-      });
-      return { ...block, cells };
-    }));
+  function hitDrum(blockIndex, row, step, label, current) {
+    const value = drumMark === 'hit' ? (DRUM_CYMBALS.includes(label) ? 'x' : 'o')
+      : drumMark === 'open' ? 'o' : drumMark;
+    updateCell(blockIndex, row, step, current === value ? '' : value);
+  }
+
+  function updateDrumBlock(blockIndex, fields) {
+    setBlocks((prev) => prev.map((block, index) => index === blockIndex ? { ...block, ...fields } : block));
+  }
+
+  function repeatDrumBlock(block) {
+    const repeat = {
+      ...newBlock(block.name + ' · volta', rowCount),
+      repeatOf: block.id,
+      cells: [],
+    };
+    setBlocks((prev) => [...prev, repeat]);
   }
 
   function clearBlock(blockIndex) {
@@ -710,7 +784,7 @@ function InstrumentTabPanel({ song, instrument }) {
   }
 
   function addBlock() {
-    setBlocks((prev) => [...prev, newBlock('Bloco ' + (prev.length + 1), rowCount)]);
+    setBlocks((prev) => [...prev, newBlock((instrument === 'drums' ? 'Parte ' : 'Bloco ') + (prev.length + 1), rowCount)]);
   }
 
   async function createOwnTab() {
@@ -789,18 +863,6 @@ function InstrumentTabPanel({ song, instrument }) {
                   );
                 }
 
-                if (config.cellMode === 'drum') {
-                  return (
-                    <TouchableOpacity
-                      key={'cell-' + rowIndex + '-' + colIndex}
-                      style={[styles.fretCellView, value ? styles.fretCellFilled : null]}
-                      onPress={() => cycleDrumCell(blockIndex, rowIndex, colIndex)}
-                    >
-                      <Text style={value ? styles.fretCellTextFilled : styles.fretCellTextEmpty}>{value || '–'}</Text>
-                    </TouchableOpacity>
-                  );
-                }
-
                 return (
                   <TextInput
                     key={'cell-' + rowIndex + '-' + colIndex}
@@ -824,6 +886,26 @@ function InstrumentTabPanel({ song, instrument }) {
     );
   }
 
+
+  function renderDrumPlan(fullscreen = false) {
+    const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
+      .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
+    const count = config.rowOptions.includes(Number(myTab?.string_count))
+      ? Number(myTab.string_count) : config.defaultRows;
+    const patterns = new Map(sections.filter((block) => !block.repeatOf).map((block) => [block.id, block.name]));
+    return sections.map((block, index) => (
+      <View key={block.id || index} style={fullscreen ? styles.stageTabBlock : styles.visualBlockCard}>
+        <Text style={[styles.tabSectionTitle, fullscreen && { fontSize: stageFontSize }]}>
+          {block.name || `Parte ${index + 1}`}{block.repetitions > 1 ? `  ×${block.repetitions}` : ''}
+        </Text>
+        {block.repeatOf ? (
+          <Text style={styles.drumRepeatText}>Toca o ritmo «{patterns.get(block.repeatOf) || 'Ritmo sem referência'}»</Text>
+        ) : (
+          <DrumGrid block={block} labels={rowLabels(count)} fontSize={Math.min(24, stageFontSize)} />
+        )}
+      </View>
+    ));
+  }
 
   function renderStageGrid(block, blockIndex) {
     const count = config.rowOptions.includes(Number(myTab?.string_count))
@@ -1022,8 +1104,8 @@ function InstrumentTabPanel({ song, instrument }) {
 
               {config.cellMode === 'drum' ? (
                 <View style={styles.drumLegend}>
-                  <Text style={styles.drumLegendText}>x = prato/hi-hat · o = ataque · g = ghost · f = flam</Text>
-                  <Text style={styles.contentSub}>Toca numa caixa para alternar o símbolo.</Text>
+                  <Text style={styles.drumLegendText}>● Toque · o Prato aberto · g Toque suave · f Flam</Text>
+                  <Text style={styles.contentSub}>Toca numa caixa para marcar ou apagar um toque. Cria cada ritmo uma vez e usa Reutilizar ritmo quando voltar.</Text>
                 </View>
               ) : config.cellMode === 'text' ? (
                 <Text style={styles.contentSub}>Nas caixas podes escrever notas ou acordes curtos.</Text>
@@ -1065,6 +1147,17 @@ function InstrumentTabPanel({ song, instrument }) {
 
               {editorMode === 'visual' ? (
                 <View>
+                  {instrument === 'drums' && (
+                    <View style={styles.drumControls}>
+                      {DRUM_MARKS.map(({ id, label }) => (
+                        <TouchableOpacity key={id} style={[styles.stringCountButton, drumMark === id && styles.stringCountButtonActive]}
+                          accessibilityRole="button" accessibilityState={{ selected: drumMark === id }}
+                          onPress={() => setDrumMark(id)}>
+                          <Text style={styles.stringCountText}>{label}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
                   {blocks.map((block, blockIndex) => (
                     <View key={block.id} style={styles.visualBlockCard}>
                       <View style={styles.visualBlockHeader}>
@@ -1076,21 +1169,82 @@ function InstrumentTabPanel({ song, instrument }) {
                           placeholderTextColor={COLORS.muted}
                         />
                         <View style={styles.blockHeaderActions}>
-                          <TouchableOpacity onPress={() => clearBlock(blockIndex)} style={styles.clearBlockButton}>
-                            <Text style={styles.clearBlockText}>Limpar</Text>
-                          </TouchableOpacity>
-                          <TouchableOpacity onPress={() => removeBlock(blockIndex)} style={styles.removeBlockButton}>
-                            <Text style={styles.removeBlockText}>🗑 Remover bloco</Text>
-                          </TouchableOpacity>
+                          {!block.repeatOf && (
+                            <TouchableOpacity onPress={() => clearBlock(blockIndex)} style={styles.clearBlockButton}>
+                              <Text style={styles.clearBlockText}>Limpar</Text>
+                            </TouchableOpacity>
+                          )}
+                          {!blocks.some((other) => other.repeatOf === block.id) && (
+                            <TouchableOpacity onPress={() => removeBlock(blockIndex)} style={styles.removeBlockButton}>
+                              <Text style={styles.removeBlockText}>🗑 Remover bloco</Text>
+                            </TouchableOpacity>
+                          )}
                         </View>
                       </View>
 
-                      {renderGrid(block, blockIndex, true)}
+                      {instrument === 'drums' ? (
+                        <>
+                          <View style={styles.drumControls}>
+                            {[-1, 1].map((direction) => {
+                              const target = blockIndex + direction;
+                              return (
+                                <TouchableOpacity key={direction} style={styles.secondaryButton}
+                                  disabled={target < 0 || target >= blocks.length}
+                                  accessibilityLabel={direction === -1 ? 'Subir parte' : 'Descer parte'}
+                                  onPress={() => setBlocks((prev) => moveItem(prev, blockIndex, target))}>
+                                  <Text style={styles.secondaryButtonText}>{direction === -1 ? '↑' : '↓'}</Text>
+                                </TouchableOpacity>
+                              );
+                            })}
+                            {[-1, 1].map((direction) => (
+                              <React.Fragment key={direction}>
+                                {direction === 1 && <Text style={styles.drumRepeatText}>×{block.repetitions}</Text>}
+                                <TouchableOpacity style={styles.secondaryButton}
+                                  disabled={block.repetitions + direction < 1 || block.repetitions + direction > 99}
+                                  accessibilityLabel={direction === -1 ? 'Menos uma repetição' : 'Mais uma repetição'}
+                                  onPress={() => updateDrumBlock(blockIndex, { repetitions: block.repetitions + direction })}>
+                                  <Text style={styles.secondaryButtonText}>{direction === -1 ? '−' : '+'}</Text>
+                                </TouchableOpacity>
+                              </React.Fragment>
+                            ))}
+                          </View>
+                          {block.repeatOf ? (
+                            <Text style={styles.drumRepeatText}>
+                              Toca o ritmo «{blocks.find((source) => source.id === block.repeatOf)?.name || 'Ritmo sem referência'}»
+                            </Text>
+                          ) : (
+                            <>
+                              <View style={styles.drumControls}>
+                                {[8, 16, 32].map((steps) => (
+                                  <TouchableOpacity key={steps} accessibilityRole="button"
+                                    accessibilityState={{ selected: block.drumSteps === steps }}
+                                    style={[styles.stringCountButton, block.drumSteps === steps && styles.stringCountButtonActive]}
+                                    onPress={() => {
+                                      if (block.cells.some((row) => row.slice(steps).some(Boolean))) {
+                                        setError('Apaga os toques depois do último passo antes de reduzir a grelha.');
+                                        return;
+                                      }
+                                      setError('');
+                                      updateDrumBlock(blockIndex, { drumSteps: steps });
+                                    }}>
+                                    <Text style={styles.stringCountText}>{steps} passos</Text>
+                                  </TouchableOpacity>
+                                ))}
+                                <TouchableOpacity style={styles.secondaryButton} onPress={() => repeatDrumBlock(block)}>
+                                  <Text style={styles.secondaryButtonText}>Reutilizar ritmo</Text>
+                                </TouchableOpacity>
+                              </View>
+                              <DrumGrid block={block} labels={rowLabels(rowCount)}
+                                onHit={(row, step, label, value) => hitDrum(blockIndex, row, step, label, value)} />
+                            </>
+                          )}
+                        </>
+                      ) : renderGrid(block, blockIndex, true)}
                     </View>
                   ))}
 
                   <TouchableOpacity style={styles.addBlockButton} onPress={addBlock}>
-                    <Text style={styles.addBlockText}>＋ Adicionar bloco</Text>
+                    <Text style={styles.addBlockText}>{instrument === 'drums' ? '＋ Novo ritmo ou viragem' : '＋ Adicionar bloco'}</Text>
                   </TouchableOpacity>
                 </View>
               ) : (
@@ -1186,6 +1340,8 @@ function InstrumentTabPanel({ song, instrument }) {
                 </Text>
               </ScrollView>
             </View>
+          ) : instrument === 'drums' ? (
+            <View>{renderDrumPlan()}</View>
           ) : (
             <View>
               {(Array.isArray(myTab?.sections) ? myTab.sections : [])
@@ -1292,6 +1448,8 @@ function InstrumentTabPanel({ song, instrument }) {
           <Text style={[styles.stageFreeText, { fontSize: stageFontSize, lineHeight: Math.round(stageFontSize * 1.45) }]}>
             {myTab.custom_tab}
           </Text>
+        ) : instrument === 'drums' ? (
+          <View>{renderDrumPlan(true)}</View>
         ) : (
           <View>
             {(Array.isArray(myTab?.sections) ? myTab.sections : [])
@@ -3153,6 +3311,16 @@ const styles = StyleSheet.create({
   fretCellTextFilled: { color: '#d8c6ff', fontFamily: 'monospace', fontWeight: '900', fontSize: 13 },
   fretCellTextEmpty: { color: '#56627a', fontFamily: 'monospace', fontSize: 13 },
   noteCell: { width: 52 },
+  drumGrid: { gap: 14, marginVertical: 8 },
+  drumGridRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 2 },
+  drumGridLabel: { width: 52, color: COLORS.text, fontSize: 11, fontWeight: '700' },
+  drumStepLabel: { minWidth: 26, textAlign: 'center', color: COLORS.muted, fontSize: 11 },
+  drumPad: { width: 26, height: 30, borderRadius: 4, alignItems: 'center', justifyContent: 'center', backgroundColor: '#171e2e' },
+  drumPadAccent: { backgroundColor: '#21283b' },
+  drumPadActive: { backgroundColor: COLORS.purple2 },
+  drumPadText: { color: COLORS.text, fontWeight: '700' },
+  drumControls: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 },
+  drumRepeatText: { color: '#c4b5fd', fontWeight: '700', paddingVertical: 6 },
   drumLegend: { backgroundColor: '#0a101b', borderWidth: 1, borderColor: COLORS.border, borderRadius: 9, padding: 10, marginBottom: 12 },
   drumLegendText: { color: '#c9b2ff', fontSize: 11, fontWeight: '700', marginBottom: 4 },
   addBlockButton: { borderWidth: 1, borderStyle: 'dashed', borderColor: COLORS.border, borderRadius: 10, paddingVertical: 13, alignItems: 'center', marginBottom: 12 },
