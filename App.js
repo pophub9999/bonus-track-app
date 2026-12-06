@@ -21,6 +21,8 @@ import {
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
+import { fretMidi, noteMidi, playDrum, playNote, stringTuning } from './tab-audio';
+
 const COLORS = {
   bg: '#090d16',
   panel: '#111725',
@@ -525,11 +527,11 @@ function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
                     value && styles.drumPadActive,
                   ];
                   const content = <Text style={[styles.drumPadText, { fontSize }]}>{marker}</Text>;
-                  return onHit ? (
+                  return onHit || (Platform.OS === 'web' && value) ? (
                     <TouchableOpacity key={column} style={cellStyle} accessibilityRole="button"
                       accessibilityLabel={`${DRUM_LABELS[label] || label}, passo ${step + 1}`}
                       accessibilityState={{ selected: Boolean(value) }}
-                      onPress={() => onHit(row, step, label, value)}>
+                      onPress={() => onHit ? onHit(row, step, label, value) : playDrum(label, value)}>
                       {content}
                     </TouchableOpacity>
                   ) : <View key={column} style={cellStyle}>{content}</View>;
@@ -540,6 +542,17 @@ function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
         </ScrollView>
       ))}
     </View>
+  );
+}
+
+function TabSoundCell({ style, midi, instrument, label, value, children }) {
+  if (Platform.OS !== 'web' || midi == null) return <View style={style}>{children}</View>;
+  return (
+    <TouchableOpacity style={style} accessibilityRole="button"
+      accessibilityLabel={`Ouvir ${label ? label + ', ' : ''}${value}`}
+      onPress={() => playNote(midi, instrument)}>
+      {children}
+    </TouchableOpacity>
   );
 }
 
@@ -757,6 +770,7 @@ function InstrumentTabPanel({ song, instrument }) {
   function hitDrum(blockIndex, row, step, label, current) {
     const value = drumMark === 'hit' ? (DRUM_CYMBALS.includes(label) ? 'x' : 'o')
       : drumMark === 'open' ? 'o' : drumMark;
+    if (Platform.OS === 'web' && current !== value) playDrum(label, value);
     updateCell(blockIndex, row, step, current === value ? '' : value);
   }
 
@@ -839,8 +853,10 @@ function InstrumentTabPanel({ song, instrument }) {
     }
   }
 
-  function renderGrid(block, blockIndex, editable) {
-    const labels = rowLabels(rowCount, principalTab?.tuning_label || activeTab?.tuning_label);
+  function renderGrid(block, blockIndex) {
+    const tuningLabel = principalTab?.tuning_label || activeTab?.tuning_label;
+    const labels = rowLabels(rowCount, tuningLabel);
+    const tuning = stringTuning(instrument, rowCount, tuningLabel);
 
     return (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.visualGridScroll}>
@@ -855,13 +871,7 @@ function InstrumentTabPanel({ song, instrument }) {
               {Array.from({ length: GRID_COLUMNS }, (_, colIndex) => {
                 const value = block.cells?.[rowIndex]?.[colIndex] || '';
 
-                if (!editable) {
-                  return (
-                    <View key={'cell-' + rowIndex + '-' + colIndex} style={[styles.fretCellView, value ? styles.fretCellFilled : null, config.cellMode === 'text' && styles.noteCell]}>
-                      <Text style={value ? styles.fretCellTextFilled : styles.fretCellTextEmpty}>{value || '–'}</Text>
-                    </View>
-                  );
-                }
+                const midi = instrument === 'keys' ? noteMidi(value) : fretMidi(value, tuning[rowIndex]);
 
                 return (
                   <TextInput
@@ -873,6 +883,7 @@ function InstrumentTabPanel({ song, instrument }) {
                     autoCorrect={false}
                     maxLength={config.cellMode === 'number' ? 5 : 6}
                     selectTextOnFocus
+                    onClick={Platform.OS === 'web' && midi != null ? () => playNote(midi, instrument) : undefined}
                     style={[styles.fretCell, value ? styles.fretCellFilled : null, config.cellMode === 'text' && styles.noteCell]}
                     placeholder="–"
                     placeholderTextColor="#56627a"
@@ -911,7 +922,9 @@ function InstrumentTabPanel({ song, instrument }) {
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count)
       : config.defaultRows;
-    const labels = rowLabels(count, principalTab?.tuning_label || myTab?.tuning_label);
+    const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+    const labels = rowLabels(count, tuningLabel);
+    const tuning = stringTuning(instrument, count, tuningLabel);
     const stageContentWidth = Math.max(240, Math.min(width, 1400) - 24);
     const labelWidth = config.cellMode === 'number' ? 34 : 66;
     const dividerWidth = 18;
@@ -949,8 +962,10 @@ function InstrumentTabPanel({ song, instrument }) {
                   const sourceRow = Array.isArray(block?.cells?.[rowIndex]) ? block.cells[rowIndex] : [];
                   const value = String(sourceRow[colIndex] ?? '');
                   return (
-                    <View
+                    <TabSoundCell
                       key={'stage-cell-' + rowIndex + '-' + colIndex}
+                      midi={instrument === 'keys' ? noteMidi(value) : fretMidi(value, tuning[rowIndex])}
+                      instrument={instrument} label={labels[rowIndex]} value={value}
                       style={[
                         styles.stageGridCell,
                         value ? styles.stageGridCellFilled : null,
@@ -963,7 +978,7 @@ function InstrumentTabPanel({ song, instrument }) {
                       ]}>
                         {value || '–'}
                       </Text>
-                    </View>
+                    </TabSoundCell>
                   );
                 })}
               </View>
@@ -1239,7 +1254,7 @@ function InstrumentTabPanel({ song, instrument }) {
                             </>
                           )}
                         </>
-                      ) : renderGrid(block, blockIndex, true)}
+                      ) : renderGrid(block, blockIndex)}
                     </View>
                   ))}
 
@@ -1354,7 +1369,6 @@ function InstrumentTabPanel({ song, instrument }) {
                     <View key={block.id || String(blockIndex)} style={styles.visualBlockCard}>
                       <Text style={styles.tabSectionTitle}>{block.name || ('Bloco ' + (blockIndex + 1))}</Text>
                       {(() => {
-                        const previousCount = rowCount;
                         const normalized = {
                           ...block,
                           cells: Array.from({ length: count }, (_, rowIndex) => {
@@ -1362,7 +1376,9 @@ function InstrumentTabPanel({ song, instrument }) {
                             return Array.from({ length: GRID_COLUMNS }, (_, colIndex) => String(existing[colIndex] ?? ''));
                           }),
                         };
-                        const labels = rowLabels(count, principalTab?.tuning_label || myTab?.tuning_label);
+                        const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+                        const labels = rowLabels(count, tuningLabel);
+                        const tuning = stringTuning(instrument, count, tuningLabel);
                         return (
                           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.visualGridScroll}>
                             <View>
@@ -1383,8 +1399,10 @@ function InstrumentTabPanel({ song, instrument }) {
                                     const cellWidth = Math.max(config.cellMode === 'text' ? 30 : 20, stageFontSize + (config.cellMode === 'text' ? 16 : 10));
                                     const cellHeight = Math.max(24, stageFontSize + 8);
                                     return (
-                                      <View
+                                      <TabSoundCell
                                         key={'read-cell-' + rowIndex + '-' + colIndex}
+                                        midi={instrument === 'keys' ? noteMidi(value) : fretMidi(value, tuning[rowIndex])}
+                                        instrument={instrument} label={labels[rowIndex]} value={value}
                                         style={[
                                           styles.fretCellView,
                                           value ? styles.fretCellFilled : null,
@@ -1400,7 +1418,7 @@ function InstrumentTabPanel({ song, instrument }) {
                                         >
                                           {value || '–'}
                                         </Text>
-                                      </View>
+                                      </TabSoundCell>
                                     );
                                   })}
                                 </View>
