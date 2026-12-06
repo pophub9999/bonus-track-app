@@ -21,7 +21,9 @@ import {
 } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-import { fretMidi, noteMidi, playDrum, playNote, stringTuning } from './tab-audio';
+import {
+  fretMidi, noteMidi, playDrum, playNote, startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan,
+} from './tab-audio';
 
 const COLORS = {
   bg: '#090d16',
@@ -579,6 +581,10 @@ function InstrumentTabPanel({ song, instrument }) {
   const [stageAutoScroll, setStageAutoScroll] = useState(false);
   const [stageSpeed, setStageSpeed] = useState(1);
   const [stageFitToWidth, setStageFitToWidth] = useState(true);
+  const [playBpm, setPlayBpm] = useState('100');
+  const [playingTab, setPlayingTab] = useState(false);
+  const [playbackError, setPlaybackError] = useState('');
+  const stopPlaybackRef = useRef(null);
 
   const [tabTitle, setTabTitle] = useState('');
   const [rowCount, setRowCount] = useState(config.defaultRows);
@@ -898,6 +904,56 @@ function InstrumentTabPanel({ song, instrument }) {
   }
 
 
+  function toggleTabPlayback() {
+    setPlaybackError('');
+    if (stopPlaybackRef.current) {
+      stopPlaybackRef.current();
+      stopPlaybackRef.current = null;
+      setPlayingTab(false);
+      return;
+    }
+    const bpm = Number(playBpm);
+    if (!Number.isInteger(bpm) || bpm < 30 || bpm > 300) {
+      setPlaybackError('Escolhe um andamento entre 30 e 300 BPM.');
+      return;
+    }
+    const count = config.rowOptions.includes(Number(myTab?.string_count))
+      ? Number(myTab.string_count) : config.defaultRows;
+    const tuningLabel = principalTab?.tuning_label || myTab?.tuning_label;
+    const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
+      .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
+    const plan = tabPlaybackPlan({
+      sections, instrument, labels: rowLabels(count, tuningLabel),
+      tuning: stringTuning(instrument, count, tuningLabel),
+    });
+    if (!plan.some(({ steps }) => steps.some((hits) => hits.length))) {
+      setPlaybackError('Ainda não há notas ou toques na grelha.');
+      return;
+    }
+    setPlayingTab(true);
+    stopPlaybackRef.current = startTabPlayback(plan, bpm, (error) => {
+      stopPlaybackRef.current = null;
+      setPlayingTab(false);
+      if (error) setPlaybackError('Não foi possível reproduzir a tab.');
+    });
+  }
+
+  function renderPlaybackControls() {
+    if (Platform.OS !== 'web' || !supportsTabAudio() || myTab?.editor_mode === 'text') return null;
+    return (
+      <View style={styles.tabPlayback}>
+        <TouchableOpacity style={styles.secondaryButton} onPress={toggleTabPlayback} accessibilityRole="button">
+          <Text style={styles.secondaryButtonText}>{playingTab ? '■ Parar' : '▶ Ouvir tab'}</Text>
+        </TouchableOpacity>
+        <Text style={styles.stageText}>BPM</Text>
+        <TextInput value={playBpm} accessibilityLabel="Andamento em BPM" editable={!playingTab}
+          keyboardType="number-pad" maxLength={3}
+          onChangeText={(text) => setPlayBpm(text.replace(/[^0-9]/g, ''))} style={styles.tabBpmInput} />
+        {playbackError ? <Text style={styles.errorInline} accessibilityLiveRegion="polite">{playbackError}</Text> : null}
+      </View>
+    );
+  }
+
   function renderDrumPlan(fullscreen = false) {
     const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
       .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
@@ -988,6 +1044,17 @@ function InstrumentTabPanel({ song, instrument }) {
       </View>
     );
   }
+
+  useEffect(() => {
+    stopPlaybackRef.current?.();
+    stopPlaybackRef.current = null;
+    setPlayingTab(false);
+    setPlaybackError('');
+    return () => {
+      stopPlaybackRef.current?.();
+      stopPlaybackRef.current = null;
+    };
+  }, [song.id, instrument, editing, showSource]);
 
   useEffect(() => {
     loadSavedTabs();
@@ -1343,6 +1410,8 @@ function InstrumentTabPanel({ song, instrument }) {
             </View>
           </View>
 
+          {renderPlaybackControls()}
+
           {myTab?.editor_mode === 'text' && myTab?.custom_tab?.trim() ? (
             <View style={styles.tabSectionCard}>
               <Text style={styles.tabSectionTitle}>Tab / notas</Text>
@@ -1462,6 +1531,7 @@ function InstrumentTabPanel({ song, instrument }) {
         fitToWidth={stageFitToWidth}
         onFitToWidthChange={setStageFitToWidth}
       >
+        {renderPlaybackControls()}
         {myTab?.editor_mode === 'text' && myTab?.custom_tab?.trim() ? (
           <Text style={[styles.stageFreeText, { fontSize: stageFontSize, lineHeight: Math.round(stageFontSize * 1.45) }]}>
             {myTab.custom_tab}
@@ -3236,6 +3306,8 @@ const styles = StyleSheet.create({
   stageGridCellFilled: { borderColor: '#7850c7', backgroundColor: '#291b49' },
   stageGridCellTextFilled: { color: '#ffffff', fontFamily: 'monospace', fontWeight: '900' },
   stageGridCellTextEmpty: { color: '#47536a', fontFamily: 'monospace' },
+  tabPlayback: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14 },
+  tabBpmInput: { minWidth: 56, color: COLORS.text, textAlign: 'center', borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, paddingVertical: 8, fontSize: 14 },
   tabActionRow: { flexDirection: 'row', gap: 7, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'flex-end', flexShrink: 1, maxWidth: '100%' },
   stageBarButton: { borderWidth: 1, borderColor: COLORS.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
   stageBarPill: { backgroundColor: '#202838', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
