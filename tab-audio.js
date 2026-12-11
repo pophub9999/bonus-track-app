@@ -39,11 +39,6 @@ export function sourceTuningText(label, count) {
   return notes.map(midiNoteName).join(' ');
 }
 
-// Bass rows are stored low to high, but tablature is read high to low.
-export function tabRowIndex(instrument, count, index) {
-  return instrument === 'bass' ? count - 1 - index : index;
-}
-
 export function fretMidi(value, openString) {
   const match = /^(\d{1,2})(?:[/\\](?:\d{1,2})?)?$/.exec(value.trim());
   if (!match || openString == null || Number(match[1]) > 36) return null;
@@ -168,7 +163,7 @@ export function tabPlaybackPlan({ sections, instrument, labels, tuning }) {
     const size = isDrum && [8, 16].includes(block.drumSteps) ? block.drumSteps : 32;
     const stepsPerBeat = size === 8 ? 2 : 4;
     const steps = Array.from({ length: size }, (_, column) => labels.flatMap((label, row) => {
-      const value = String(block.cells[tabRowIndex(instrument, labels.length, row)]?.[column] ?? '').trim();
+      const value = String(block.cells[row]?.[column] ?? '').trim();
       if (!value) return [];
       if (isDrum) return drumSamples(label, value);
       const midi = instrument === 'keys' ? noteMidi(value) : fretMidi(value, tuning[row]);
