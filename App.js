@@ -23,7 +23,7 @@ import { WebView } from 'react-native-webview';
 
 import {
   fretMidi, midiNoteName, noteMidi, parseTuning, playDrum, playNote, sourceTuningText,
-  startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan, tuningText,
+  startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan, tabRowIndex, tuningText,
 } from './tab-audio';
 
 const COLORS = {
@@ -631,7 +631,7 @@ function InstrumentTabPanel({ song, instrument }) {
 
     return visual.map((block, index) => {
       const rows = Array.from({ length: count }, (_, rowIndex) => {
-        const sourceRow = Array.isArray(block?.cells?.[rowIndex]) ? block.cells[rowIndex] : [];
+        const sourceRow = block?.cells?.[tabRowIndex(instrument, count, rowIndex)] || [];
         return Array.from({ length: GRID_COLUMNS }, (_, colIndex) => String(sourceRow[colIndex] ?? ''));
       });
 
@@ -848,6 +848,9 @@ function InstrumentTabPanel({ song, instrument }) {
     setError('');
     setSavedMessage('');
     try {
+      const savedBlocks = instrument === 'bass'
+        ? blocks.map((block) => ({ ...block, cells: [...block.cells].reverse() }))
+        : blocks;
       const data = await libraryPost('save_tab_content', {
         tabId: activeTab.id,
         title: tabTitle,
@@ -855,8 +858,8 @@ function InstrumentTabPanel({ song, instrument }) {
         isPublic,
         editorMode,
         sections: config.cellMode === 'number'
-          ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }, ...blocks]
-          : blocks,
+          ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }, ...savedBlocks]
+          : savedBlocks,
         customTab,
       });
       setActiveTab(data.tab);
@@ -1029,7 +1032,7 @@ function InstrumentTabPanel({ song, instrument }) {
                 </Text>
                 <Text style={[styles.stageGridDivider, { fontSize: stageFontSize }]} >|</Text>
                 {Array.from({ length: GRID_COLUMNS }, (_, colIndex) => {
-                  const sourceRow = Array.isArray(block?.cells?.[rowIndex]) ? block.cells[rowIndex] : [];
+                  const sourceRow = block?.cells?.[tabRowIndex(instrument, count, rowIndex)] || [];
                   const value = String(sourceRow[colIndex] ?? '');
                   return (
                     <TabSoundCell
@@ -1479,7 +1482,7 @@ function InstrumentTabPanel({ song, instrument }) {
                         const normalized = {
                           ...block,
                           cells: Array.from({ length: count }, (_, rowIndex) => {
-                            const existing = Array.isArray(block?.cells?.[rowIndex]) ? block.cells[rowIndex] : [];
+                            const existing = block?.cells?.[tabRowIndex(instrument, count, rowIndex)] || [];
                             return Array.from({ length: GRID_COLUMNS }, (_, colIndex) => String(existing[colIndex] ?? ''));
                           }),
                         };
