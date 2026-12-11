@@ -559,6 +559,11 @@ function TabSoundCell({ style, midi, instrument, label, value, children }) {
   );
 }
 
+function validTabBpm(value) {
+  const bpm = Number(value);
+  return Number.isInteger(bpm) && bpm >= 30 && bpm <= 300;
+}
+
 function InstrumentTabPanel({ song, instrument }) {
   const GRID_COLUMNS = 32;
   const config = INSTRUMENT_TAB_CONFIG[instrument] || INSTRUMENT_TAB_CONFIG.bass;
@@ -583,6 +588,7 @@ function InstrumentTabPanel({ song, instrument }) {
   const [stageSpeed, setStageSpeed] = useState(1);
   const [stageFitToWidth, setStageFitToWidth] = useState(true);
   const [playBpm, setPlayBpm] = useState('100');
+  const [tabBpm, setTabBpm] = useState('100');
   const [playingTab, setPlayingTab] = useState(false);
   const [playbackError, setPlaybackError] = useState('');
   const stopPlaybackRef = useRef(null);
@@ -659,6 +665,12 @@ function InstrumentTabPanel({ song, instrument }) {
     setEditorMode(tab?.editor_mode === 'text' ? 'text' : 'visual');
     setBlocks(normalizeBlocks(tab, safeCount));
     setCustomTab(tab?.custom_tab || '');
+    const tempo = Array.isArray(tab?.sections)
+      ? tab.sections.find((section) => section?.type === 'tab-tempo')?.bpm
+      : null;
+    const bpm = validTabBpm(tempo) ? String(tempo) : '100';
+    setTabBpm(bpm);
+    setPlayBpm(bpm);
   }
 
   function hasStoredUserContent(tab) {
@@ -840,6 +852,10 @@ function InstrumentTabPanel({ song, instrument }) {
 
   async function saveOwnTab() {
     if (!activeTab) return;
+    if (!validTabBpm(tabBpm)) {
+      setError('Escolhe um andamento entre 30 e 300 BPM.');
+      return;
+    }
     if (config.cellMode === 'number' && !parseTuning(tabTuning, rowCount)) {
       setError(`Indica ${rowCount} notas com oitava, da corda mais grave à mais aguda.`);
       return;
@@ -854,9 +870,13 @@ function InstrumentTabPanel({ song, instrument }) {
         stringCount: rowCount,
         isPublic,
         editorMode,
-        sections: config.cellMode === 'number'
-          ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }, ...blocks]
-          : blocks,
+        sections: [
+          { type: 'tab-tempo', bpm: Number(tabBpm) },
+          ...(config.cellMode === 'number'
+            ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }]
+            : []),
+          ...blocks,
+        ],
         customTab,
       });
       setActiveTab(data.tab);
@@ -927,7 +947,7 @@ function InstrumentTabPanel({ song, instrument }) {
       return;
     }
     const bpm = Number(playBpm);
-    if (!Number.isInteger(bpm) || bpm < 30 || bpm > 300) {
+    if (!validTabBpm(bpm)) {
       setPlaybackError('Escolhe um andamento entre 30 e 300 BPM.');
       return;
     }
@@ -1182,6 +1202,11 @@ function InstrumentTabPanel({ song, instrument }) {
               <View style={styles.readonlyField}>
                 <Text style={styles.readonlyFieldText}>{config.icon} {config.label}</Text>
               </View>
+
+              <Text style={styles.formLabel}>Andamento (BPM)</Text>
+              <TextInput value={tabBpm} accessibilityLabel="Andamento guardado da tab"
+                onChangeText={(text) => setTabBpm(text.replace(/[^0-9]/g, ''))}
+                keyboardType="number-pad" maxLength={3} style={styles.formInput} />
 
               <Text style={styles.formLabel}>{config.rowCountLabel}</Text>
               <View style={styles.stringCountRow}>
