@@ -244,7 +244,7 @@ function playTimeline(iterator, allHits, onFinish, isMuted = () => false, durati
 
     output = context.createDynamicsCompressor();
     output.connect(context.destination);
-    const start = context.currentTime + 0.06;
+    let start = context.currentTime + 0.06;
     let next = iterator.next();
     let end = start + duration;
     const pendingPositions = [];
@@ -254,25 +254,30 @@ function playTimeline(iterator, allHits, onFinish, isMuted = () => false, durati
       for (const [instrument, channel] of channels) {
         channel.gain.setTargetAtTime(isMuted(instrument) ? 0 : 1, now, 0.008);
       }
-      while (!next.done && start + next.value.seconds < now + 0.13) {
+      // After a long browser stall, resume at the next unscheduled step.
+      // Shift the remaining timeline so late notes keep their spacing.
+      if (!next.done && start + next.value.seconds < now) {
+        const delay = now + 0.03 - start - next.value.seconds;
+        start += delay;
+        end += delay;
+      }
+      while (!next.done && start + next.value.seconds < now + 0.5) {
         const { instrument, seconds, duration, hits, position } = next.value;
         const time = start + seconds;
         end = Math.max(end, time + duration);
-        if (time >= now - 0.15) {
-          if (onPosition && position) pendingPositions.push({ time, position });
-          if (instrument && !channels.has(instrument)) {
-            const channel = context.createGain();
-            channel.gain.value = isMuted(instrument) ? 0 : 1;
-            channel.connect(output);
-            channels.set(instrument, channel);
-          }
-          for (const hit of hits) {
-            const buffer = samples.get(hit.name);
-            scheduleSample(context, channels.get(instrument) ?? output, buffer, hit, Math.max(now, time), duration);
-            const tail = buffer.duration / Math.min(hit.rate, hit.endRate ?? hit.rate);
-            const length = hit.pitched ? Math.min(tail, Math.max(0.1, duration) + 0.08) : tail;
-            end = Math.max(end, Math.max(now, time) + (hit.offset ?? 0) + length);
-          }
+        if (onPosition && position) pendingPositions.push({ time, position });
+        if (instrument && !channels.has(instrument)) {
+          const channel = context.createGain();
+          channel.gain.value = isMuted(instrument) ? 0 : 1;
+          channel.connect(output);
+          channels.set(instrument, channel);
+        }
+        for (const hit of hits) {
+          const buffer = samples.get(hit.name);
+          scheduleSample(context, channels.get(instrument) ?? output, buffer, hit, Math.max(now, time), duration);
+          const tail = buffer.duration / Math.min(hit.rate, hit.endRate ?? hit.rate);
+          const length = hit.pitched ? Math.min(tail, Math.max(0.1, duration) + 0.08) : tail;
+          end = Math.max(end, Math.max(now, time) + (hit.offset ?? 0) + length);
         }
         next = iterator.next();
       }
