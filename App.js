@@ -23,7 +23,7 @@ import { WebView } from 'react-native-webview';
 
 import {
   fretMidi, midiNoteName, noteMidi, parseTuning, playDrum, playNote, sourceTuningText,
-  startTabPlayback, stringTuning, supportsTabAudio, tabPlaybackPlan, tuningText,
+  startInstrumentMix, startTabPlayback, storedPerformance, stringTuning, supportsTabAudio, tabPlaybackPlan, tuningText,
 } from './tab-audio';
 
 const COLORS = {
@@ -872,6 +872,11 @@ function InstrumentTabPanel({ song, instrument }) {
         editorMode,
         sections: [
           { type: 'tab-tempo', bpm: Number(tabBpm) },
+          ...(editorMode === 'visual' && rowCount === Number(activeTab.string_count) &&
+            JSON.stringify(blocks) === JSON.stringify(normalizeBlocks(activeTab, rowCount)) &&
+            (config.cellMode !== 'number' || tabTuning === ownTuning(activeTab, rowCount))
+            ? (activeTab.sections ?? []).filter((section) => section?.type === 'tab-performance')
+            : []),
           ...(config.cellMode === 'number'
             ? [{ type: 'string-tuning', notes: tuningText(stringTuning(instrument, rowCount, tabTuning)) }]
             : []),
@@ -949,6 +954,16 @@ function InstrumentTabPanel({ song, instrument }) {
     const bpm = Number(playBpm);
     if (!validTabBpm(bpm)) {
       setPlaybackError('Escolhe um andamento entre 30 e 300 BPM.');
+      return;
+    }
+    const performance = storedPerformance(myTab);
+    if (performance) {
+      setPlayingTab(true);
+      stopPlaybackRef.current = startInstrumentMix({ [instrument]: { ...performance, bpm } }, () => false, (error) => {
+        stopPlaybackRef.current = null;
+        setPlayingTab(false);
+        if (error) setPlaybackError('Não foi possível reproduzir a tab.');
+      });
       return;
     }
     const count = config.rowOptions.includes(Number(myTab?.string_count))
@@ -1613,6 +1628,75 @@ function InstrumentTabPanel({ song, instrument }) {
   );
 }
 
+const MIX_INSTRUMENTS = { guitar: 'Guitarra', bass: 'Baixo', drums: 'Bateria' };
+
+function SongTabMixer({ songId }) {
+  const [parts, setParts] = useState({});
+  const [muted, setMuted] = useState({});
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+  const mutedRef = useRef({});
+  const stopRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    if (Platform.OS === 'web' && supportsTabAudio()) {
+      Promise.allSettled(Object.keys(MIX_INSTRUMENTS).map(async (instrument) => {
+        const { tabs } = await libraryGet('tabs', { songId, instrument });
+        const part = storedPerformance(tabs?.find((tab) => tab.source === 'Manual'));
+        return [instrument, part];
+      })).then((results) => {
+        if (active) setParts(Object.fromEntries(results.flatMap((result) =>
+          result.status === 'fulfilled' && result.value[1] ? [result.value] : [])));
+      });
+    }
+    return () => {
+      active = false;
+      stopRef.current?.();
+    };
+  }, [songId]);
+
+  function toggleInstrument(instrument) {
+    const next = { ...mutedRef.current, [instrument]: !mutedRef.current[instrument] };
+    mutedRef.current = next;
+    setMuted(next);
+  }
+
+  function togglePlayback() {
+    setError('');
+    if (stopRef.current) {
+      stopRef.current();
+      stopRef.current = null;
+      setPlaying(false);
+      return;
+    }
+    setPlaying(true);
+    stopRef.current = startInstrumentMix(parts, (instrument) => Boolean(mutedRef.current[instrument]), (failure) => {
+      stopRef.current = null;
+      setPlaying(false);
+      if (failure) setError('Não foi possível reproduzir as tabs.');
+    });
+  }
+
+  if (Object.keys(parts).length < 2) return null;
+  return (
+    <View style={styles.tabPlayback}>
+      <TouchableOpacity style={styles.secondaryButton} onPress={togglePlayback} accessibilityRole="button">
+        <Text style={styles.secondaryButtonText}>{playing ? '■ Parar tabs' : '▶ Ouvir tabs'}</Text>
+      </TouchableOpacity>
+      {Object.keys(parts).map((instrument) => (
+        <TouchableOpacity key={instrument} style={styles.secondaryButton} onPress={() => toggleInstrument(instrument)}
+          accessibilityRole="switch" accessibilityState={{ checked: !muted[instrument] }}>
+          <Text style={styles.secondaryButtonText}>
+            {MIX_INSTRUMENTS[instrument]} · {muted[instrument] ? 'Silenciado' : 'Ativo'}
+          </Text>
+        </TouchableOpacity>
+      ))}
+      {error ? <Text style={styles.errorInline}>{error}</Text> : null}
+    </View>
+  );
+}
+
 function SongDetail({ song, onBack, onPlaylist, onEdit, onDelete, onSongUpdate, setlistContext }) {
   const [tab, setTab] = useState('Letra');
   const [lyricsLoading, setLyricsLoading] = useState(false);
@@ -1803,6 +1887,8 @@ function SongDetail({ song, onBack, onPlaylist, onEdit, onDelete, onSongUpdate, 
             </TouchableOpacity>
           </View>
         ) : null}
+
+        <SongTabMixer key={song.id} songId={song.id} />
 
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
           {['Letra', 'Guitarra', 'Baixo', 'Bateria', 'Teclas', 'Notas'].map((item) => (

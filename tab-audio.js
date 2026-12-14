@@ -193,10 +193,42 @@ function* tabSteps(plan, bpm) {
   }
 }
 
+export function storedPerformance(tab) {
+  const performance = tab?.sections?.find((section) => section.type === 'tab-performance');
+  const bpm = Number(tab?.sections?.find((section) => section.type === 'tab-tempo')?.bpm);
+  if (!Array.isArray(performance?.events) || !performance.events.length || !(performance.duration > 0) || !(bpm >= 30 && bpm <= 300)) return null;
+  return { ...performance, bpm };
+}
+
+const DRUM_MIDI = { 36: 'Kick', 38: 'Snare', 42: 'HH', 44: 'HH', 45: 'FT', 46: 'HH',
+  47: 'T2', 49: 'Crash', 51: 'Ride', 57: 'China' };
+
+export function startInstrumentMix(performances, isMuted, onFinish) {
+  const events = Object.entries(performances).flatMap(([instrument, part]) => {
+    const beat = 60 / part.bpm;
+    return part.events.flatMap(([offset, length, midi, mark]) => {
+      if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(length) || length <= 0 ||
+          !Number.isInteger(midi) || midi < 0 || midi > 127) return [];
+      const hits = instrument === 'drums'
+        ? drumSamples(DRUM_MIDI[midi], midi === 46 ? 'o' : mark || 'x')
+        : [pitchedSample(instrument, midi)];
+      return [{ instrument, seconds: offset * beat, duration: length * beat, hits }];
+    });
+  });
+  events.sort((left, right) => left.seconds - right.seconds);
+  const duration = Math.max(...Object.values(performances).map((part) => part.duration * 60 / part.bpm));
+  return playTimeline(events.values(), events.flatMap(({ hits }) => hits), onFinish, isMuted, duration);
+}
+
 export function startTabPlayback(plan, bpm, onFinish) {
+  return playTimeline(tabSteps(plan, bpm), plan.flatMap(({ steps }) => steps.flat()), onFinish);
+}
+
+function playTimeline(iterator, allHits, onFinish, isMuted = () => false, duration = 0) {
   let stopped = false;
   let timer;
   let output;
+  const channels = new Map();
   function stop() {
     stopped = true;
     clearTimeout(timer);
@@ -205,7 +237,7 @@ export function startTabPlayback(plan, bpm, onFinish) {
 
   async function begin() {
     const context = await audioContext();
-    const sampleNames = new Set(plan.flatMap(({ steps }) => steps.flatMap((hits) => hits.map(({ name }) => name))));
+    const sampleNames = new Set(allHits.map(({ name }) => name));
     const samples = new Map(await Promise.all([...sampleNames].map(async (name) =>
       [name, await loadSample(context, name)])));
     if (stopped) return;
@@ -213,20 +245,28 @@ export function startTabPlayback(plan, bpm, onFinish) {
     output = context.createDynamicsCompressor();
     output.connect(context.destination);
     const start = context.currentTime + 0.06;
-    const iterator = tabSteps(plan, bpm);
     let next = iterator.next();
-    let end = start;
+    let end = start + duration;
 
     function tick() {
       const now = context.currentTime;
+      for (const [instrument, channel] of channels) {
+        channel.gain.setTargetAtTime(isMuted(instrument) ? 0 : 1, now, 0.008);
+      }
       while (!next.done && start + next.value.seconds < now + 0.13) {
-        const { seconds, duration, hits } = next.value;
+        const { instrument, seconds, duration, hits } = next.value;
         const time = start + seconds;
         end = Math.max(end, time + duration);
         if (time >= now - 0.15) {
+          if (instrument && !channels.has(instrument)) {
+            const channel = context.createGain();
+            channel.gain.value = isMuted(instrument) ? 0 : 1;
+            channel.connect(output);
+            channels.set(instrument, channel);
+          }
           for (const hit of hits) {
             const buffer = samples.get(hit.name);
-            scheduleSample(context, output, buffer, hit, Math.max(now, time), duration);
+            scheduleSample(context, channels.get(instrument) ?? output, buffer, hit, Math.max(now, time), duration);
             const tail = buffer.duration / Math.min(hit.rate, hit.endRate ?? hit.rate);
             const length = hit.pitched ? Math.min(tail, Math.max(0.1, duration) + 0.08) : tail;
             end = Math.max(end, Math.max(now, time) + (hit.offset ?? 0) + length);
