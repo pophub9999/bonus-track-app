@@ -261,6 +261,9 @@ function FullscreenStage({
   onSpeedChange,
   fitToWidth = false,
   onFitToWidthChange,
+  followPlayback = false,
+  playbackPosition,
+  playbackControls,
   children,
 }) {
   const scrollRef = useRef(null);
@@ -273,6 +276,16 @@ function FullscreenStage({
     autoScrollRef.current = Boolean(autoScroll);
   }, [autoScroll]);
 
+  const stageContent = useRef(null);
+  useEffect(() => {
+    if (!visible || !autoScroll || !followPlayback || !playbackPosition) return;
+    const container = stageContent.current;
+    const target = container?.querySelector?.('[data-playing-note]') ??
+      container?.querySelector?.('[data-playing-step]') ??
+      container?.querySelector?.('[data-playing-block]');
+    target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [visible, autoScroll, followPlayback, playbackPosition]);
+
   useEffect(() => {
     if (!visible) {
       autoScrollRef.current = false;
@@ -280,7 +293,7 @@ function FullscreenStage({
       return undefined;
     }
 
-    if (!autoScroll) return undefined;
+    if (!autoScroll || followPlayback) return undefined;
 
     autoScrollRef.current = true;
 
@@ -301,7 +314,7 @@ function FullscreenStage({
     }, 50);
 
     return () => clearInterval(timer);
-  }, [visible, autoScroll, speed]);
+  }, [visible, autoScroll, speed, followPlayback]);
 
   const speeds = [0.5, 1, 1.5, 2];
 
@@ -363,9 +376,11 @@ function FullscreenStage({
             <Text style={styles.stageControlText}>{autoScroll ? '❚❚ Pausar' : '▶ Auto scroll'}</Text>
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.stageControlButton} onPress={cycleSpeed}>
-            <Text style={styles.stageControlText}>{speed}x</Text>
-          </TouchableOpacity>
+          {!followPlayback ? (
+            <TouchableOpacity style={styles.stageControlButton} onPress={cycleSpeed}>
+              <Text style={styles.stageControlText}>{speed}x</Text>
+            </TouchableOpacity>
+          ) : null}
 
           <TouchableOpacity
             style={styles.stageControlButton}
@@ -402,6 +417,7 @@ function FullscreenStage({
           </TouchableOpacity>
         </View>
 
+        {playbackControls}
         <ScrollView
           ref={scrollRef}
           style={styles.stageScroll}
@@ -418,7 +434,7 @@ function FullscreenStage({
           }}
           scrollEventThrottle={16}
         >
-          {children}
+          <View ref={stageContent}>{children}</View>
           <View style={styles.stageBottomSpace} />
         </ScrollView>
       </SafeAreaView>
@@ -497,7 +513,7 @@ const DRUM_MARKS = [
   { id: 'f', label: 'Flam' },
 ];
 
-function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
+function DrumGrid({ block, labels, onHit, fontSize = 14, activeStep }) {
   const size = [8, 16].includes(block.drumSteps) ? block.drumSteps : 32;
   const subdivisions = size === 8 ? ['+'] : ['e', '+', 'a'];
   function stepLabel(step) {
@@ -514,7 +530,8 @@ function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
             <View style={styles.drumGridRow}>
               <Text style={styles.drumGridLabel}>{size === 32 ? 'Passo' : 'Tempo'}</Text>
               {Array.from({ length: 8 }, (_, column) => (
-                <Text key={column} style={styles.drumStepLabel}>{stepLabel(group * 8 + column)}</Text>
+                <Text key={column} dataSet={group * 8 + column === activeStep ? { playingStep: true } : undefined}
+                  style={[styles.drumStepLabel, group * 8 + column === activeStep && styles.playingCell]}>{stepLabel(group * 8 + column)}</Text>
               ))}
             </View>
             {labels.map((label, row) => (
@@ -528,10 +545,12 @@ function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
                     styles.drumPad,
                     column < 4 && styles.drumPadAccent,
                     value && styles.drumPadActive,
+                    value && step === activeStep && styles.playingCell,
                   ];
                   const content = <Text style={[styles.drumPadText, { fontSize }]}>{marker}</Text>;
                   return onHit || (Platform.OS === 'web' && value) ? (
                     <TouchableOpacity key={column} style={cellStyle} accessibilityRole="button"
+                      dataSet={value && step === activeStep ? { playingNote: true } : undefined}
                       accessibilityLabel={`${DRUM_LABELS[label] || label}, passo ${step + 1}`}
                       accessibilityState={{ selected: Boolean(value) }}
                       onPress={() => onHit ? onHit(row, step, label, value) : playDrum(label, value)}>
@@ -548,10 +567,10 @@ function DrumGrid({ block, labels, onHit, fontSize = 14 }) {
   );
 }
 
-function TabSoundCell({ style, midi, instrument, label, value, children }) {
-  if (Platform.OS !== 'web' || midi == null) return <View style={style}>{children}</View>;
+function TabSoundCell({ style, midi, instrument, label, value, dataSet, children }) {
+  if (Platform.OS !== 'web' || midi == null) return <View style={style} dataSet={dataSet}>{children}</View>;
   return (
-    <TouchableOpacity style={style} accessibilityRole="button"
+    <TouchableOpacity style={style} dataSet={dataSet} accessibilityRole="button"
       accessibilityLabel={`Ouvir ${midiNoteName(midi)}${label ? `, corda ${label}` : ''}, ${value}`}
       onPress={() => playNote(midi, instrument)}>
       {children}
@@ -590,6 +609,7 @@ function InstrumentTabPanel({ song, instrument }) {
   const [playBpm, setPlayBpm] = useState('100');
   const [tabBpm, setTabBpm] = useState('100');
   const [playingTab, setPlayingTab] = useState(false);
+  const [playbackPosition, setPlaybackPosition] = useState(null);
   const [playbackError, setPlaybackError] = useState('');
   const stopPlaybackRef = useRef(null);
 
@@ -945,6 +965,7 @@ function InstrumentTabPanel({ song, instrument }) {
 
   function toggleTabPlayback() {
     setPlaybackError('');
+    setPlaybackPosition(null);
     if (stopPlaybackRef.current) {
       stopPlaybackRef.current();
       stopPlaybackRef.current = null;
@@ -956,21 +977,44 @@ function InstrumentTabPanel({ song, instrument }) {
       setPlaybackError('Escolhe um andamento entre 30 e 300 BPM.');
       return;
     }
+    const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
+      .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
+    const onFinish = (error) => {
+      stopPlaybackRef.current = null;
+      setPlayingTab(false);
+      setPlaybackPosition(null);
+      if (error) setPlaybackError('Não foi possível reproduzir a tab.');
+    };
     const performance = storedPerformance(myTab);
     if (performance) {
       setPlayingTab(true);
-      stopPlaybackRef.current = startInstrumentMix({ [instrument]: { ...performance, bpm } }, () => false, (error) => {
-        stopPlaybackRef.current = null;
-        setPlayingTab(false);
-        if (error) setPlaybackError('Não foi possível reproduzir a tab.');
-      });
+      const lastMeasure = Math.max(0, ...sections.map(blockMeasure));
+      const firstMeasureBeats = performance.duration - 4 * (lastMeasure - 1);
+      const positionsByMeasure = new Map();
+      for (const block of sections) {
+        const number = blockMeasure(block);
+        const blocks = positionsByMeasure.get(number) ?? [];
+        blocks.push(block);
+        positionsByMeasure.set(number, blocks);
+      }
+      const onPosition = ({ offset }) => {
+        if (firstMeasureBeats <= 0 || firstMeasureBeats > 4) return;
+        const measure = offset < firstMeasureBeats ? 1 : 2 + Math.floor((offset - firstMeasureBeats) / 4);
+        const beat = offset - (measure === 1 ? 0 : firstMeasureBeats + 4 * (measure - 2));
+        const steps = Object.fromEntries((positionsByMeasure.get(measure) ?? []).map((block) => {
+          const columns = instrument === 'drums' && [8, 16].includes(block.drumSteps) ? block.drumSteps : 32;
+          const pickup = instrument === 'drums' && measure === 1 ? 4 - firstMeasureBeats : 0;
+          return [block.id, Math.min(columns - 1, Math.round((beat + pickup) * columns / 4))];
+        }));
+        setPlaybackPosition({ steps });
+      };
+      stopPlaybackRef.current = startInstrumentMix({ [instrument]: { ...performance, bpm } },
+        () => false, onFinish, onPosition);
       return;
     }
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count) : config.defaultRows;
     const tuningLabel = ownTuning(myTab, count);
-    const sections = (Array.isArray(myTab?.sections) ? myTab.sections : [])
-      .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
     const plan = tabPlaybackPlan({
       sections, instrument, labels: rowLabels(count, tuningLabel),
       tuning: stringTuning(instrument, count, tuningLabel),
@@ -980,11 +1024,8 @@ function InstrumentTabPanel({ song, instrument }) {
       return;
     }
     setPlayingTab(true);
-    stopPlaybackRef.current = startTabPlayback(plan, bpm, (error) => {
-      stopPlaybackRef.current = null;
-      setPlayingTab(false);
-      if (error) setPlaybackError('Não foi possível reproduzir a tab.');
-    });
+    stopPlaybackRef.current = startTabPlayback(plan, bpm, onFinish,
+      ({ blockId, step }) => setPlaybackPosition({ steps: { [blockId]: step } }));
   }
 
   function renderPlaybackControls() {
@@ -1008,16 +1049,19 @@ function InstrumentTabPanel({ song, instrument }) {
       .filter((block) => block?.type === 'visual-block' || Array.isArray(block?.cells));
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count) : config.defaultRows;
-    const patterns = new Map(sections.filter((block) => !block.repeatOf).map((block) => [block.id, block.name]));
+    const patterns = new Map(sections.filter((block) => !block.repeatOf).map((block) => [block.id, block]));
     return sections.map((block, index) => (
-      <View key={block.id || index} style={fullscreen ? styles.stageTabBlock : styles.visualBlockCard}>
+      <View key={block.id || index} style={fullscreen ? styles.stageTabBlock : styles.visualBlockCard}
+        dataSet={fullscreen && playbackPosition?.steps[block.id] != null ? { playingBlock: true } : undefined}>
         <Text style={[styles.tabSectionTitle, fullscreen && { fontSize: stageFontSize }]}>
           {block.name || `Parte ${index + 1}`}{block.repetitions > 1 ? `  ×${block.repetitions}` : ''}
         </Text>
-        {block.repeatOf ? (
-          <Text style={styles.drumRepeatText}>Toca o ritmo «{patterns.get(block.repeatOf) || 'Ritmo sem referência'}»</Text>
+        {block.repeatOf && (!fullscreen || playbackPosition?.steps[block.id] == null) ? (
+          <Text style={styles.drumRepeatText}>Toca o ritmo «{patterns.get(block.repeatOf)?.name || 'Ritmo sem referência'}»</Text>
         ) : (
-          <DrumGrid block={block} labels={rowLabels(count)} fontSize={Math.min(24, stageFontSize)} />
+          <DrumGrid block={patterns.get(block.repeatOf) ?? block} labels={rowLabels(count)}
+            activeStep={fullscreen ? playbackPosition?.steps[block.id] : undefined}
+            fontSize={Math.min(24, stageFontSize)} />
         )}
       </View>
     ));
@@ -1046,8 +1090,11 @@ function InstrumentTabPanel({ song, instrument }) {
       ? Math.max(20, effectiveFontSize + 8)
       : Math.max(24, stageFontSize + 8);
 
+    const activeStep = playbackPosition?.steps[block.id];
+
     return (
-      <View key={block.id || String(blockIndex)} style={styles.stageTabBlock}>
+      <View key={block.id || String(blockIndex)} style={styles.stageTabBlock}
+        dataSet={activeStep != null ? { playingBlock: true } : undefined}>
         <Text style={[styles.stageTabBlockTitle, { fontSize: Math.max(12, stageFontSize - 2) }]}>
           {block.name || ('Bloco ' + (blockIndex + 1))}
         </Text>
@@ -1071,9 +1118,11 @@ function InstrumentTabPanel({ song, instrument }) {
                       key={'stage-cell-' + rowIndex + '-' + colIndex}
                       midi={instrument === 'keys' ? noteMidi(value) : fretMidi(value, tuning[rowIndex])}
                       instrument={instrument} label={labels[rowIndex]} value={value}
+                      dataSet={value && colIndex === activeStep ? { playingNote: true } : undefined}
                       style={[
                         styles.stageGridCell,
                         value ? styles.stageGridCellFilled : null,
+                        colIndex === activeStep && styles.playingCell,
                         { width: cellWidth, height: cellHeight },
                       ]}
                     >
@@ -1098,6 +1147,7 @@ function InstrumentTabPanel({ song, instrument }) {
     stopPlaybackRef.current?.();
     stopPlaybackRef.current = null;
     setPlayingTab(false);
+    setPlaybackPosition(null);
     setPlaybackError('');
     return () => {
       stopPlaybackRef.current?.();
@@ -1608,8 +1658,10 @@ function InstrumentTabPanel({ song, instrument }) {
         onSpeedChange={setStageSpeed}
         fitToWidth={stageFitToWidth}
         onFitToWidthChange={setStageFitToWidth}
+        followPlayback={playingTab}
+        playbackPosition={playbackPosition}
+        playbackControls={renderPlaybackControls()}
       >
-        {renderPlaybackControls()}
         {myTab?.editor_mode === 'text' && myTab?.custom_tab?.trim() ? (
           <Text style={[styles.stageFreeText, { fontSize: stageFontSize, lineHeight: Math.round(stageFontSize * 1.45) }]}>
             {myTab.custom_tab}
@@ -3497,6 +3549,7 @@ const styles = StyleSheet.create({
   stageControlText: { color: COLORS.text, fontWeight: '800', fontSize: 12 },
   stageFontPill: { minWidth: 58, borderRadius: 9, backgroundColor: '#1d2637', paddingHorizontal: 10, paddingVertical: 8, alignItems: 'center' },
   stageFontText: { color: '#d9c9ff', fontWeight: '900', fontSize: 12 },
+  playingCell: { backgroundColor: '#1d645a', borderColor: '#79f2cd', borderWidth: 2 },
   stageScroll: { flex: 1 },
   stageScrollContent: { paddingHorizontal: 12, paddingTop: 18, paddingBottom: 100, maxWidth: 1400, width: '100%', alignSelf: 'center' },
   stageBottomSpace: { height: 220 },

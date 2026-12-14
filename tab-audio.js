@@ -176,17 +176,17 @@ export function tabPlaybackPlan({ sections, instrument, labels, tuning }) {
       while (steps.length && !steps.at(-1).length) steps.pop();
     }
     const repeats = Number.isInteger(section.repetitions) ? Math.min(99, Math.max(1, section.repetitions)) : 1;
-    return steps.length ? [{ steps, stepsPerBeat, repeats }] : [];
+    return steps.length ? [{ steps, stepsPerBeat, repeats, blockId: section.id }] : [];
   });
 }
 
 function* tabSteps(plan, bpm) {
   let seconds = 0;
-  for (const { steps, stepsPerBeat, repeats } of plan) {
+  for (const { steps, stepsPerBeat, repeats, blockId } of plan) {
     const duration = 60 / bpm / stepsPerBeat;
     for (let repeat = 0; repeat < repeats; repeat++) {
-      for (const hits of steps) {
-        yield { seconds, duration, hits };
+      for (const [step, hits] of steps.entries()) {
+        yield { seconds, duration, hits, position: { blockId, step } };
         seconds += duration;
       }
     }
@@ -203,7 +203,7 @@ export function storedPerformance(tab) {
 const DRUM_MIDI = { 36: 'Kick', 38: 'Snare', 42: 'HH', 44: 'HH', 45: 'FT', 46: 'HH',
   47: 'T2', 49: 'Crash', 51: 'Ride', 57: 'China' };
 
-export function startInstrumentMix(performances, isMuted, onFinish) {
+export function startInstrumentMix(performances, isMuted, onFinish, onPosition) {
   const events = Object.entries(performances).flatMap(([instrument, part]) => {
     const beat = 60 / part.bpm;
     return part.events.flatMap(([offset, length, midi, mark]) => {
@@ -217,14 +217,14 @@ export function startInstrumentMix(performances, isMuted, onFinish) {
   });
   events.sort((left, right) => left.seconds - right.seconds);
   const duration = Math.max(...Object.values(performances).map((part) => part.duration * 60 / part.bpm));
-  return playTimeline(events.values(), events.flatMap(({ hits }) => hits), onFinish, isMuted, duration);
+  return playTimeline(events.values(), events.flatMap(({ hits }) => hits), onFinish, isMuted, duration, onPosition);
 }
 
-export function startTabPlayback(plan, bpm, onFinish) {
-  return playTimeline(tabSteps(plan, bpm), plan.flatMap(({ steps }) => steps.flat()), onFinish);
+export function startTabPlayback(plan, bpm, onFinish, onPosition) {
+  return playTimeline(tabSteps(plan, bpm), plan.flatMap(({ steps }) => steps.flat()), onFinish, undefined, 0, onPosition);
 }
 
-function playTimeline(iterator, allHits, onFinish, isMuted = () => false, duration = 0) {
+function playTimeline(iterator, allHits, onFinish, isMuted = () => false, duration = 0, onPosition) {
   let stopped = false;
   let timer;
   let output;
@@ -247,6 +247,7 @@ function playTimeline(iterator, allHits, onFinish, isMuted = () => false, durati
     const start = context.currentTime + 0.06;
     let next = iterator.next();
     let end = start + duration;
+    const pendingPositions = [];
 
     function tick() {
       const now = context.currentTime;
@@ -254,10 +255,11 @@ function playTimeline(iterator, allHits, onFinish, isMuted = () => false, durati
         channel.gain.setTargetAtTime(isMuted(instrument) ? 0 : 1, now, 0.008);
       }
       while (!next.done && start + next.value.seconds < now + 0.13) {
-        const { instrument, seconds, duration, hits } = next.value;
+        const { instrument, seconds, duration, hits, position } = next.value;
         const time = start + seconds;
         end = Math.max(end, time + duration);
         if (time >= now - 0.15) {
+          if (onPosition && position) pendingPositions.push({ time, position });
           if (instrument && !channels.has(instrument)) {
             const channel = context.createGain();
             channel.gain.value = isMuted(instrument) ? 0 : 1;
@@ -274,6 +276,11 @@ function playTimeline(iterator, allHits, onFinish, isMuted = () => false, durati
         }
         next = iterator.next();
       }
+      let position;
+      while (pendingPositions.length && pendingPositions[0].time <= now) {
+        position = pendingPositions.shift().position;
+      }
+      if (position) onPosition(position);
       if (next.done && now >= end) {
         stop();
         onFinish();
