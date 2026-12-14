@@ -1630,8 +1630,14 @@ function InstrumentTabPanel({ song, instrument }) {
 
 const MIX_INSTRUMENTS = { guitar: 'Guitarra', bass: 'Baixo', drums: 'Bateria' };
 
+function blockMeasure(block) {
+  return Number(/compasso (\d+)/i.exec(block.name ?? '')?.[1] ?? 0);
+}
+
 function SongTabMixer({ songId }) {
   const [parts, setParts] = useState({});
+  const [showTabs, setShowTabs] = useState(false);
+  const [measure, setMeasure] = useState(1);
   const [muted, setMuted] = useState({});
   const [playing, setPlaying] = useState(false);
   const [error, setError] = useState('');
@@ -1643,8 +1649,11 @@ function SongTabMixer({ songId }) {
     if (Platform.OS === 'web' && supportsTabAudio()) {
       Promise.allSettled(Object.keys(MIX_INSTRUMENTS).map(async (instrument) => {
         const { tabs } = await libraryGet('tabs', { songId, instrument });
-        const part = storedPerformance(tabs?.find((tab) => tab.source === 'Manual'));
-        return [instrument, part];
+        const tab = tabs?.find((item) => item.source === 'Manual');
+        const performance = storedPerformance(tab);
+        if (!performance) return [instrument, null];
+        const blocks = tab.sections.filter((section) => section.type === 'visual-block');
+        return [instrument, { performance, blocks, tab }];
       })).then((results) => {
         if (active) setParts(Object.fromEntries(results.flatMap((result) =>
           result.status === 'fulfilled' && result.value[1] ? [result.value] : [])));
@@ -1671,7 +1680,8 @@ function SongTabMixer({ songId }) {
       return;
     }
     setPlaying(true);
-    stopRef.current = startInstrumentMix(parts, (instrument) => Boolean(mutedRef.current[instrument]), (failure) => {
+    stopRef.current = startInstrumentMix(Object.fromEntries(
+      Object.entries(parts).map(([instrument, part]) => [instrument, part.performance])), (instrument) => Boolean(mutedRef.current[instrument]), (failure) => {
       stopRef.current = null;
       setPlaying(false);
       if (failure) setError('Não foi possível reproduzir as tabs.');
@@ -1679,20 +1689,67 @@ function SongTabMixer({ songId }) {
   }
 
   if (Object.keys(parts).length < 2) return null;
+  const measures = Math.max(...Object.values(parts).map(({ blocks }) =>
+    blocks.reduce((last, block) => Math.max(last, blockMeasure(block)), 0)));
   return (
-    <View style={styles.tabPlayback}>
-      <TouchableOpacity style={styles.secondaryButton} onPress={togglePlayback} accessibilityRole="button">
-        <Text style={styles.secondaryButtonText}>{playing ? '■ Parar tabs' : '▶ Ouvir tabs'}</Text>
-      </TouchableOpacity>
-      {Object.keys(parts).map((instrument) => (
-        <TouchableOpacity key={instrument} style={styles.secondaryButton} onPress={() => toggleInstrument(instrument)}
-          accessibilityRole="switch" accessibilityState={{ checked: !muted[instrument] }}>
-          <Text style={styles.secondaryButtonText}>
-            {MIX_INSTRUMENTS[instrument]} · {muted[instrument] ? 'Silenciado' : 'Ativo'}
-          </Text>
+    <View>
+      <View style={styles.tabPlayback}>
+        {measures > 0 ? (
+          <TouchableOpacity style={styles.secondaryButton} onPress={() => setShowTabs(!showTabs)}
+            accessibilityRole="button" accessibilityState={{ expanded: showTabs }}>
+            <Text style={styles.secondaryButtonText}>{showTabs ? 'Ocultar tabs' : 'Ver todas as tabs'}</Text>
+          </TouchableOpacity>
+        ) : null}
+        <TouchableOpacity style={styles.secondaryButton} onPress={togglePlayback} accessibilityRole="button">
+          <Text style={styles.secondaryButtonText}>{playing ? '■ Parar tabs' : '▶ Ouvir tabs'}</Text>
         </TouchableOpacity>
-      ))}
-      {error ? <Text style={styles.errorInline}>{error}</Text> : null}
+        {Object.keys(parts).map((instrument) => (
+          <TouchableOpacity key={instrument} style={styles.secondaryButton} onPress={() => toggleInstrument(instrument)}
+            accessibilityRole="switch" accessibilityState={{ checked: !muted[instrument] }}>
+            <Text style={styles.secondaryButtonText}>
+              {MIX_INSTRUMENTS[instrument]} · {muted[instrument] ? 'Silenciado' : 'Ativo'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+        {error ? <Text style={styles.errorInline}>{error}</Text> : null}
+      </View>
+      {showTabs ? (
+        <View style={styles.contentCard}>
+          <View style={styles.tabPlayback}>
+            <TouchableOpacity style={styles.secondaryButton} onPress={() => setMeasure(measure - 1)}
+              disabled={measure <= 1} accessibilityRole="button" accessibilityLabel="Compasso anterior">
+              <Text style={styles.secondaryButtonText}>‹</Text>
+            </TouchableOpacity>
+            <Text style={styles.contentTitle}>Compasso {measure} de {measures}</Text>
+            <TouchableOpacity style={styles.secondaryButton} onPress={() => setMeasure(measure + 1)}
+              disabled={measure >= measures} accessibilityRole="button" accessibilityLabel="Compasso seguinte">
+              <Text style={styles.secondaryButtonText}>›</Text>
+            </TouchableOpacity>
+          </View>
+          {Object.entries(parts).map(([instrument, { tab, blocks }]) => (
+            <View key={instrument}>
+              <Text style={styles.contentTitle}>{MIX_INSTRUMENTS[instrument]}</Text>
+              {blocks.filter((block) => blockMeasure(block) === measure).map((block) => {
+                const labels = instrument === 'drums'
+                  ? INSTRUMENT_TAB_CONFIG.drums.defaultLabels[tab.string_count] ?? []
+                  : stringTuning(instrument, tab.string_count, tab.sections.find((item) =>
+                    item.type === 'string-tuning')?.notes).map(midiNoteName);
+                const rows = block.cells.map((row, index) =>
+                  String(labels[index] ?? '').padEnd(4) + '| ' +
+                  row.slice(0, block.drumSteps ?? 32).map((value) => String(value || '–').padStart(2)).join(' '));
+                return (
+                  <View key={block.id} style={{ marginBottom: 12 }}>
+                    <Text style={styles.contentSub}>{block.name}</Text>
+                    <ScrollView horizontal>
+                      <Text selectable style={[styles.stageText, { fontFamily: 'monospace' }]}>{rows.join('\n')}</Text>
+                    </ScrollView>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+      ) : null}
     </View>
   );
 }
