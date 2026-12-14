@@ -212,7 +212,7 @@ export function startInstrumentMix(performances, isMuted, onFinish, onPosition) 
       const hits = instrument === 'drums'
         ? drumSamples(DRUM_MIDI[midi], midi === 46 ? 'o' : mark || 'x')
         : [pitchedSample(instrument, midi)];
-      return [{ instrument, seconds: offset * beat, duration: length * beat, hits }];
+      return [{ instrument, seconds: offset * beat, duration: length * beat, hits, position: { offset } }];
     });
   });
   events.sort((left, right) => left.seconds - right.seconds);
