@@ -270,6 +270,7 @@ function FullscreenStage({
   const scrollY = useRef(0);
   const contentHeight = useRef(0);
   const viewportHeight = useRef(0);
+  const [stageViewportHeight, setStageViewportHeight] = useState(0);
   const autoScrollRef = useRef(Boolean(autoScroll));
 
   useEffect(() => {
@@ -280,6 +281,7 @@ function FullscreenStage({
   useEffect(() => {
     if (!visible || !followPlayback || !playbackCursor) return;
     let highlighted = [];
+    let followedLine;
     function clearHighlight() {
       for (const cell of highlighted) {
         cell.style.outline = '';
@@ -292,6 +294,7 @@ function FullscreenStage({
     playbackCursor.current = ({ steps }) => {
       clearHighlight();
       let target;
+      let activeBlock;
       for (const [id, step] of Object.entries(steps)) {
         const block = stageContent.current?.querySelector?.(`[data-stage-block="${CSS.escape(id)}"]`);
         if (!block) continue;
@@ -302,9 +305,31 @@ function FullscreenStage({
           cell.style.backgroundColor = '#1d645a';
           highlighted.push(cell);
         }
-        target ??= cells[0] ?? block;
+        if (!target || (!target.hasAttribute('data-stage-step') && cells.length)) {
+          target = cells[0] ?? block;
+          activeBlock = block;
+        }
       }
-      if (autoScrollRef.current) target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (!autoScrollRef.current || !target) {
+        followedLine = null;
+        return;
+      }
+
+      const horizontal = target.closest('[data-stage-horizontal]');
+      const line = target.closest('[data-stage-line]') ?? activeBlock;
+      const viewport = scrollRef.current?.getScrollableNode?.();
+      if (viewport && line !== followedLine) {
+        const y = viewport.scrollTop + line.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        scrollRef.current.scrollTo({ y: Math.max(0, y), animated: false });
+        followedLine = line;
+      }
+
+      if (horizontal) {
+        const note = target.getBoundingClientRect();
+        const bounds = horizontal.getBoundingClientRect();
+        if (note.left < bounds.left) horizontal.scrollLeft += note.left - bounds.left;
+        else if (note.right > bounds.right) horizontal.scrollLeft += note.right - bounds.right;
+      }
     };
 
     return () => {
@@ -451,7 +476,11 @@ function FullscreenStage({
           contentContainerStyle={styles.stageScrollContent}
           showsVerticalScrollIndicator={false}
           onContentSizeChange={(_, height) => { contentHeight.current = height; }}
-          onLayout={(event) => { viewportHeight.current = event.nativeEvent.layout.height; }}
+          onLayout={(event) => {
+            const { height } = event.nativeEvent.layout;
+            viewportHeight.current = height;
+            if (playbackCursor) setStageViewportHeight(height);
+          }}
           onScroll={(event) => { scrollY.current = event.nativeEvent.contentOffset.y; }}
           onScrollBeginDrag={() => {
             if (autoScrollRef.current) {
@@ -462,7 +491,7 @@ function FullscreenStage({
           scrollEventThrottle={16}
         >
           <View ref={stageContent}>{children}</View>
-          <View style={styles.stageBottomSpace} />
+          <View style={[styles.stageBottomSpace, playbackCursor && { minHeight: stageViewportHeight }]} />
         </ScrollView>
       </SafeAreaView>
     </Modal>
@@ -552,7 +581,8 @@ function DrumGrid({ block, labels, onHit, fontSize = 14, showCursor = false }) {
   return (
     <View style={styles.drumGrid}>
       {Array.from({ length: size / 8 }, (_, group) => (
-        <ScrollView key={group} horizontal showsHorizontalScrollIndicator>
+        <ScrollView key={group} horizontal showsHorizontalScrollIndicator
+          dataSet={showCursor ? { stageHorizontal: true, stageLine: true } : undefined}>
           <View>
             <View style={styles.drumGridRow}>
               <Text style={styles.drumGridLabel}>{size === 32 ? 'Passo' : 'Tempo'}</Text>
@@ -1124,7 +1154,7 @@ function InstrumentTabPanel({ song, instrument }) {
         <Text style={[styles.stageTabBlockTitle, { fontSize: Math.max(12, stageFontSize - 2) }]}>
           {block.name || ('Bloco ' + (blockIndex + 1))}
         </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} dataSet={{ stageHorizontal: true }}>
           <View>
             {Array.from({ length: count }, (_, rowIndex) => (
               <View key={'stage-row-' + rowIndex} style={styles.stageGridRow}>
