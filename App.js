@@ -316,7 +316,7 @@ function FullscreenStage({
       }
 
       const horizontal = target.closest('[data-stage-horizontal]');
-      const line = target.closest('[data-stage-line]') ?? activeBlock;
+      const line = target.closest('[data-stage-drum-row]') ?? target.closest('[data-stage-line]') ?? activeBlock;
       const viewport = scrollRef.current?.getScrollableNode?.();
       if (viewport && line !== followedLine) {
         const y = viewport.scrollTop + line.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
@@ -569,7 +569,7 @@ const DRUM_MARKS = [
   { id: 'f', label: 'Flam' },
 ];
 
-function DrumGrid({ block, labels, onHit, fontSize = 14, showCursor = false }) {
+function DrumGrid({ block, labels, onHit, fontSize = 14, showCursor = false, compact = false }) {
   const size = [8, 16].includes(block.drumSteps) ? block.drumSteps : 32;
   const subdivisions = size === 8 ? ['+'] : ['e', '+', 'a'];
   function stepLabel(step) {
@@ -588,7 +588,7 @@ function DrumGrid({ block, labels, onHit, fontSize = 14, showCursor = false }) {
               <Text style={styles.drumGridLabel}>{size === 32 ? 'Passo' : 'Tempo'}</Text>
               {Array.from({ length: 8 }, (_, column) => (
                 <Text key={column} dataSet={showCursor ? { stageStep: group * 8 + column } : undefined}
-                  style={styles.drumStepLabel}>{stepLabel(group * 8 + column)}</Text>
+                  style={[styles.drumStepLabel, compact && styles.compactDrumStep]}>{stepLabel(group * 8 + column)}</Text>
               ))}
             </View>
             {labels.map((label, row) => (
@@ -600,6 +600,7 @@ function DrumGrid({ block, labels, onHit, fontSize = 14, showCursor = false }) {
                   const marker = value === 'x' || (value === 'o' && !DRUM_CYMBALS.includes(label)) ? '●' : value;
                   const cellStyle = [
                     styles.drumPad,
+                    compact && styles.compactDrumPad,
                     column < 4 && styles.drumPadAccent,
                     value && styles.drumPadActive,
                   ];
@@ -645,6 +646,8 @@ function InstrumentTabPanel({ song, instrument }) {
   const { width } = useWindowDimensions();
   const tablet = width >= 760;
 
+  const [drumPlanWidth, setDrumPlanWidth] = useState(0);
+  const [stageDrumPlanWidth, setStageDrumPlanWidth] = useState(0);
   const [savedTabs, setSavedTabs] = useState([]);
   const [activeTab, setActiveTab] = useState(null);
   const [savedLoading, setSavedLoading] = useState(true);
@@ -1108,21 +1111,39 @@ function InstrumentTabPanel({ song, instrument }) {
     const count = config.rowOptions.includes(Number(myTab?.string_count))
       ? Number(myTab.string_count) : config.defaultRows;
     const patterns = new Map(sections.filter((block) => !block.repeatOf).map((block) => [block.id, block]));
-    return sections.map((block, index) => (
-      <View key={block.id || index} style={fullscreen ? styles.stageTabBlock : styles.visualBlockCard}
-        dataSet={fullscreen ? { stageBlock: block.id } : undefined}>
-        <Text style={[styles.tabSectionTitle, fullscreen && { fontSize: stageFontSize }]}>
-          {block.name || `Parte ${index + 1}`}{block.repetitions > 1 ? `  ×${block.repetitions}` : ''}
-        </Text>
-        {block.repeatOf && !fullscreen ? (
-          <Text style={styles.drumRepeatText}>Toca o ritmo «{patterns.get(block.repeatOf)?.name || 'Ritmo sem referência'}»</Text>
-        ) : (
-          <DrumGrid block={patterns.get(block.repeatOf) ?? block} labels={rowLabels(count)}
-            showCursor={fullscreen}
-            fontSize={Math.min(24, stageFontSize)} />
-        )}
+    const planWidth = fullscreen ? stageDrumPlanWidth : drumPlanWidth;
+    const columns = Math.max(1, Math.min(4, Math.floor((planWidth + 8) / 244)));
+    const blockWidth = planWidth ? (planWidth - 8 * (columns - 1)) / columns : '100%';
+    const rows = Array.from({ length: Math.ceil(sections.length / columns) }, (_, index) =>
+      sections.slice(index * columns, (index + 1) * columns));
+
+    return (
+      <View onLayout={(event) => {
+        const { width: measuredWidth } = event.nativeEvent.layout;
+        (fullscreen ? setStageDrumPlanWidth : setDrumPlanWidth)(measuredWidth);
+      }}>
+        {rows.map((row, rowIndex) => (
+          <View key={row[0].id ?? rowIndex} style={styles.drumPlanRow}
+            dataSet={fullscreen && columns > 1 ? { stageDrumRow: true } : undefined}>
+            {row.map((block, index) => (
+              <View key={block.id || index} style={[styles.visualBlockCard, columns > 1 && styles.compactDrumBlock, { width: blockWidth }]}
+                dataSet={fullscreen ? { stageBlock: block.id } : undefined}>
+                <Text style={[styles.tabSectionTitle, fullscreen && { fontSize: columns > 1 ? Math.min(16, stageFontSize) : stageFontSize }]}>
+                  {block.name || `Parte ${rowIndex * columns + index + 1}`}{block.repetitions > 1 ? `  ×${block.repetitions}` : ''}
+                </Text>
+                {block.repeatOf && !fullscreen ? (
+                  <Text style={styles.drumRepeatText}>Toca o ritmo «{patterns.get(block.repeatOf)?.name || 'Ritmo sem referência'}»</Text>
+                ) : (
+                  <DrumGrid block={patterns.get(block.repeatOf) ?? block} labels={rowLabels(count)}
+                    showCursor={fullscreen} compact={columns > 1}
+                    fontSize={Math.min(columns > 1 ? 13 : 24, stageFontSize)} />
+                )}
+              </View>
+            ))}
+          </View>
+        ))}
       </View>
-    ));
+    );
   }
 
   function renderStageGrid(block, blockIndex) {
@@ -3713,6 +3734,10 @@ const styles = StyleSheet.create({
   fretCellTextFilled: { color: '#d8c6ff', fontFamily: 'monospace', fontWeight: '900', fontSize: 13 },
   fretCellTextEmpty: { color: '#56627a', fontFamily: 'monospace', fontSize: 13 },
   noteCell: { width: 52 },
+  drumPlanRow: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  compactDrumBlock: { padding: 8, minWidth: 0 },
+  compactDrumStep: { minWidth: 18 },
+  compactDrumPad: { width: 18, height: 23 },
   drumGrid: { gap: 14, marginVertical: 8 },
   drumGridRow: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 2 },
   drumGridLabel: { width: 52, color: COLORS.text, fontSize: 11, fontWeight: '700' },
