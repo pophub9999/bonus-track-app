@@ -1,0 +1,25 @@
+Altzeimmer instrument preview sounds
+====================================
+
+Bass and electric guitar recordings by Karoryfer Samples, and piano
+recordings from Versilian Studios Chamber Orchestra 2 Community Edition.
+These recordings were sourced from the Tonejs-Instruments collection
+curated by nbrosowsky and are redistributed under CC BY 3.0. They
+were shortened, faded out where needed, and re-encoded as mono MP3.
+https://github.com/nbrosowsky/tonejs-instruments/tree/622c2f1c32c8cfce4158ddc3eb26e518ddef37e5
+https://www.karoryfer.com/karoryfer-samples
+https://vis.versilstudios.net/vsco-community.html
+https://creativecommons.org/licenses/by/3.0/
+
+Altzeimmer Black Pearl excerpts
+------------------------------
+Source: AVL-Drumkits Black Pearl, created by Glen MacArthur (2015).
+Formats of the original: SFZ, SF2, h2drumkit.
+Website: http://www.bandshed.net/avldrumkits/
+Contact: info@bandshed.net
+Source SF2 adapted for avldrums.lv2 by the avldrums.lv2 contributors:
+https://github.com/x42/avldrums.lv2/tree/9389f16f139410d9a55f9006976bd54cbd8b7806/sf2
+Selected individual hits were extracted from the SF2 and encoded as MP3.
+The excerpts are shared under CC BY-SA 3.0. Produced music and other
+non-sample-library works can be licensed freely.
+https://creativecommons.org/licenses/by-sa/3.0/
